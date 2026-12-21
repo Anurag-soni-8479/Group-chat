@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Community Chat</title>
 
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
@@ -112,6 +112,12 @@
             border-color: var(--lime);
         }
 
+        .join-error {
+            margin: 0 0 14px;
+            color: #ff9a9a;
+            font-size: 13px;
+        }
+
         .join-btn {
             width: 100%;
             padding: 16px;
@@ -141,6 +147,7 @@
         #chatApp {
             display: none;
             height: 100vh;
+            height: 100dvh;
             padding: 20px;
             gap: 18px;
             position: relative;
@@ -496,11 +503,18 @@
             background: transparent;
             color: white;
             font-size: 22px;
+            min-width: 44px;
+            min-height: 44px;
+            cursor: pointer;
+        }
+
+        .sidebar-backdrop {
+            display: none;
         }
 
         @media(max-width: 760px) {
             #chatApp {
-                padding: 9px;
+                padding: max(9px, env(safe-area-inset-top)) max(9px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(9px, env(safe-area-inset-left));
                 gap: 0;
             }
 
@@ -514,10 +528,23 @@
                 transform: translateX(-120%);
                 transition: .3s;
                 box-shadow: 20px 0 50px rgba(0, 0, 0, .4);
+                max-width: calc(100vw - 54px);
             }
 
             .sidebar.open {
                 transform: translateX(0);
+            }
+
+            .sidebar-backdrop {
+                position: fixed;
+                inset: 0;
+                z-index: 4;
+                border: 0;
+                background: rgba(0, 0, 0, .55);
+            }
+
+            #chatApp.sidebar-open .sidebar-backdrop {
+                display: block;
             }
 
             .main {
@@ -558,6 +585,26 @@
             .hint {
                 display: none;
             }
+
+            .composer input,
+            .join-card input {
+                font-size: 16px;
+            }
+        }
+
+        @media(max-width: 420px) {
+            .join-card {
+                padding: 32px 22px;
+            }
+
+            .connection {
+                gap: 6px;
+                padding: 7px 8px;
+            }
+
+            .room-sub {
+                font-size: 10px;
+            }
         }
     </style>
 </head>
@@ -569,7 +616,7 @@
 
     <!-- JOIN SCREEN -->
     <section id="joinScreen">
-        <div class="join-card">
+        <form class="join-card" id="joinForm">
             <div class="logo">✦</div>
 
             <h1>Welcome to Community</h1>
@@ -579,18 +626,23 @@
                 Connect with your people.
             </p>
 
-            <input type="text" id="username" placeholder="Enter your name" maxlength="30" autocomplete="off">
+            <input type="text" id="username" placeholder="Enter your name" maxlength="30" autocomplete="name"
+                aria-label="Your name" required>
+            <input type="password" id="passcode" placeholder="Community passcode" autocomplete="current-password"
+                aria-label="Community passcode" required>
+            <p class="join-error" id="joinError" role="alert" hidden></p>
 
-            <button class="join-btn" onclick="joinChat()">
+            <button class="join-btn" id="joinButton" type="submit">
                 Enter Community →
             </button>
 
             <div class="join-footer">✦ YOUR SPACE TO CONNECT</div>
-        </div>
+        </form>
     </section>
 
     <!-- CHAT APP -->
     <div id="chatApp">
+        <button class="sidebar-backdrop" aria-label="Close member list" onclick="toggleSidebar()"></button>
 
         <!-- SIDEBAR -->
         <aside class="sidebar" id="sidebar">
@@ -637,7 +689,8 @@
 
             <header class="topbar">
 
-                <button class="mobile-menu" onclick="toggleSidebar()">☰</button>
+                <button class="mobile-menu" id="mobileMenu" aria-label="Open member list" aria-expanded="false"
+                    onclick="toggleSidebar()">☰</button>
 
                 <div>
                     <div class="room-title">Global Community</div>
@@ -679,36 +732,29 @@
     </div>
 
     <script>
-        /* ORIGINAL BACKEND CONNECTION - UNCHANGED */
         const socket = io("https://grop-chat.onrender.com", {
-            transports: ["websocket"]
+            transports: ["websocket"],
+            autoConnect: false
         });
 
         let userName = "";
 
-        function joinChat() {
-
+        document.getElementById("joinForm").addEventListener("submit", (event) => {
+            event.preventDefault();
             const name = document.getElementById("username").value.trim();
+            const passcode = document.getElementById("passcode").value;
+            const error = document.getElementById("joinError");
 
             if (!name) {
-                alert("Please enter your name");
+                error.textContent = "Please enter your name.";
+                error.hidden = false;
                 return;
             }
 
-            userName = name;
-
-            socket.emit("join", userName);
-
-            document.getElementById("joinScreen").style.display = "none";
-            document.getElementById("chatApp").style.display = "flex";
-
-            document.getElementById("profileName").textContent = userName;
-            document.getElementById("profileAvatar").textContent =
-                userName.charAt(0).toUpperCase();
-        }
-
-        document.getElementById("username").addEventListener("keydown", function (e) {
-            if (e.key === "Enter") joinChat();
+            error.hidden = true;
+            document.getElementById("joinButton").disabled = true;
+            socket.auth = { password: passcode };
+            socket.connect();
         });
 
         function scrollToBottom() {
@@ -858,6 +904,29 @@
             const status = document.getElementById("connectionStatus");
             status.classList.add("online");
             document.getElementById("connectionText").textContent = "Connected";
+
+            if (userName) {
+                socket.emit("join", userName);
+            } else {
+                userName = document.getElementById("username").value.trim();
+                socket.emit("join", userName);
+                document.getElementById("joinScreen").style.display = "none";
+                document.getElementById("chatApp").style.display = "flex";
+                document.getElementById("profileName").textContent = userName;
+                document.getElementById("profileAvatar").textContent =
+                    userName.charAt(0).toUpperCase();
+                document.getElementById("passcode").value = "";
+            }
+            document.getElementById("joinButton").disabled = false;
+        });
+
+        socket.on("connect_error", (error) => {
+            const joinError = document.getElementById("joinError");
+            joinError.textContent = error.message === "Invalid passcode"
+                ? "That passcode is incorrect. Please try again."
+                : "Could not connect to the chat. Please try again.";
+            joinError.hidden = false;
+            document.getElementById("joinButton").disabled = false;
         });
 
         socket.on("disconnect", () => {
@@ -868,7 +937,14 @@
 
         /* MOBILE SIDEBAR */
         function toggleSidebar() {
-            document.getElementById("sidebar").classList.toggle("open");
+            const chatApp = document.getElementById("chatApp");
+            const isOpen = chatApp.classList.toggle("sidebar-open");
+            document.getElementById("sidebar").classList.toggle("open", isOpen);
+            document.getElementById("mobileMenu").setAttribute("aria-expanded", isOpen);
+            document.getElementById("mobileMenu").setAttribute(
+                "aria-label",
+                isOpen ? "Close member list" : "Open member list"
+            );
         }
     </script>
 
